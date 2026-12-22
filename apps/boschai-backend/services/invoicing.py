@@ -27,6 +27,7 @@ from zoneinfo import ZoneInfo
 from config import INVOICE_AUTOSEND_ENABLED, TELEGRAM_ENABLED
 from db.client import supabase
 from services import email as email_service
+from services import yoco
 from services.notify import send_telegram
 
 TZ = ZoneInfo("Africa/Johannesburg")
@@ -93,7 +94,8 @@ def _next_invoice_number(year: int) -> str:
 def _render_html(invoice_number: str, client_name: str, client_email: str,
                   client_address: str | None, client_phone: str | None,
                   issued: date, due: date, terms_days: int,
-                  item_heading: str, item_description: str, amount_str: str) -> str:
+                  item_heading: str, item_description: str, amount_str: str,
+                  pay_url: str | None = None) -> str:
     html = TEMPLATE_PATH.read_text(encoding="utf-8")
     address_lines = "".join(
         f'<div class="line">{line}</div>' for line in (client_address or "").splitlines() if line.strip()
@@ -111,6 +113,7 @@ def _render_html(invoice_number: str, client_name: str, client_email: str,
         "{{ITEM_HEADING}}": item_heading,
         "{{ITEM_DESCRIPTION}}": item_description,
         "{{AMOUNT}}": amount_str,
+        "{{PAY_ONLINE}}": yoco.pay_block(pay_url),
     }
     for token, value in tokens.items():
         html = html.replace(token, value)
@@ -159,12 +162,21 @@ def generate_and_send(row: dict) -> None:
     full_item_heading = f"{row['item_heading']}, {month_label}"
     amount_str = _fmt_amount(row["amount"], row.get("currency", "ZAR"))
 
+    # A link problem never holds back the invoice: it goes with bank details only.
+    pay_url = None
+    try:
+        pay_url = yoco.create_link(invoice_number, row["amount"], row["client_name"],
+                                   row.get("currency", "ZAR"))
+    except Exception as exc:
+        _alert(f"Invoice {invoice_number} for {row['client_name']} has no payment link: {exc}")
+    pay_line = f"Pay online by card or Apple Pay:\n{pay_url}\n\n" if pay_url else ""
+
     html = _render_html(
         invoice_number=invoice_number, client_name=row["client_name"],
         client_email=row["client_email"], client_address=row.get("client_address"),
         client_phone=row.get("client_phone"), issued=issued, due=due,
         terms_days=row["payment_terms_days"], item_heading=full_item_heading,
-        item_description=row["item_description"], amount_str=amount_str,
+        item_description=row["item_description"], amount_str=amount_str, pay_url=pay_url,
     )
     pdf_bytes = asyncio.run(_html_to_pdf(html))
     filename = f"{invoice_number}-{row['client_name'].lower().replace(' ', '-')}.pdf"
@@ -174,6 +186,7 @@ def generate_and_send(row: dict) -> None:
         f"Hi,\n\n"
         f"Here's this month's invoice for {row['item_heading'].lower()}, "
         f"{amount_str}, due {_fmt_date(due)}. Payment details are on the invoice.\n\n"
+        f"{pay_line}"
         f"Thanks,\nHeinrich"
     )
 

@@ -26,7 +26,7 @@ router = APIRouter(tags=["invoicing"])
 
 # Bumped by hand whenever this file changes, so /invoices/ready proves which build
 # Railway is actually running rather than which build we hope it is running.
-BUILD = "invoicing-2 (2026-09-09, drafts endpoint + token notes corrected)"
+BUILD = "invoicing-pay-links-1"
 
 TZ = ZoneInfo("Africa/Johannesburg")
 _BOOTED_AT = time.time()
@@ -72,7 +72,7 @@ def ready():
 
     `blockers` is the whole point: it says what to go and do, in order.
     """
-    from services import delivery_health, scheduler
+    from services import delivery_health, scheduler, yoco
 
     today = datetime.now(TZ).date()
     blockers: list[str] = []
@@ -149,6 +149,7 @@ def ready():
         "tables": tables,
         "pdf_engine": pdf,
         "gmail": {"ok": email.get("ok", False)},
+        "payment_links": "on" if yoco.configured() else "off (no YOCO_API_KEY)",
         # Uptime is how you tell a service that stays awake from one that sleeps
         # between requests — a sleeping service never reaches its own 07:00 job.
         "uptime_hours": round((time.time() - _BOOTED_AT) / 3600, 1),
